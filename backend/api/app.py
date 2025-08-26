@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import logging
 from werkzeug.middleware.proxy_fix import ProxyFix
+from functools import lru_cache
+import time as perf_time  # Use perf_time to avoid conflict with time in features
 
 # Setup logging
 logging.basicConfig(
@@ -19,6 +21,17 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 CORS(app, origins=['*'], methods=['GET', 'POST', 'OPTIONS'])  # Allow all origins for development
+
+# Cache configuration
+CACHE_SIZE = 128
+
+@lru_cache(maxsize=CACHE_SIZE)
+def get_prediction_from_cache(features_tuple):
+    """Cached function to get model prediction"""
+    features = np.array([list(features_tuple)])
+    risk_prob = model.predict_proba(features)[0][1]
+    risk_prediction = model.predict(features)[0]
+    return risk_prob, risk_prediction
 
 # Load trained model with better error handling
 MODEL_PATH = Path(__file__).parent.parent / 'model' / 'tabpfn_gender_aware_model.pkl'
@@ -125,7 +138,8 @@ def health_check():
         'fallback_path_exists': FALLBACK_MODEL_PATH.exists(),
         'available_medications': list(medication_map.keys()),
         'medication_count': len(medication_map),
-        'port': 5001
+        'port': 5001,
+        'cache_info': get_prediction_from_cache.cache_info()._asdict()
     })
 
 @app.route('/', methods=['GET'])
@@ -185,15 +199,15 @@ def predict():
         
         # Make prediction with error handling and timing
         try:
-            import time
-            start_time = time.time()
+            start_time = perf_time.time()
             logger.info(f"🧠 Starting prediction for {medication_name}...")
             
-            risk_prob = model.predict_proba(features)[0][1]  # Probability of risk class 1 (HIGH RISK)
-            risk_prediction = model.predict(features)[0]
+            # Use the cached prediction function
+            features_tuple = tuple(features.flatten())
+            risk_prob, risk_prediction = get_prediction_from_cache(features_tuple)
             risk_label = 'HIGH RISK' if risk_prediction == 1 else 'LOW RISK'
             
-            end_time = time.time()
+            end_time = perf_time.time()
             prediction_time = round(end_time - start_time, 2)
             logger.info(f"✅ Prediction successful in {prediction_time}s: {risk_label} (prob: {risk_prob:.4f})")
         except Exception as pred_error:
@@ -218,6 +232,9 @@ def predict():
             'interpretation': {
                 'message': f"The patient has a {risk_label.lower()} of adverse drug reactions.",
                 'recommendation': get_recommendation(float(risk_prob), medication_name)
+            },
+            'timing': {
+                'prediction_ms': round(prediction_time * 1000, 2)
             }
         }
         

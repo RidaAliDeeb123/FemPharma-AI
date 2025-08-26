@@ -17,13 +17,13 @@ CORS(app)  # Enable CORS for frontend access
 
 # Backend API configuration
 BACKEND_URL = "http://localhost:5001"
-BACKEND_TIMEOUT = 30
+BACKEND_TIMEOUT = 120  # Increased timeout for slow model
 
 def check_backend_health():
     """Check if backend API is healthy"""
     try:
-        response = requests.get(f"{BACKEND_URL}/health", timeout=10)
-        if response.status_code == 200:
+        response = requests.get(f"{BACKEND_URL}/health", timeout=20)  # Increased timeout for health check
+        if response.status_code == 200 and response.json().get('model_loaded'):
             logger.info("✅ Backend health check successful")
             return True
         else:
